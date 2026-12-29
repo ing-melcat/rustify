@@ -477,7 +477,7 @@ impl Desk {
                 let drawer_w = (s.width() - 2. * gap).min(310.);
                 let drawer = rect(gap - (drawer_w + gap) * (1. - lib_t), top, drawer_w, h);
                 let backdrop_id = Id::new("mobile-library-backdrop");
-                let layer = ctx.layer(backdrop_id, Order::Popup);
+                let layer = ctx.layer(backdrop_id, Order::Window);
                 ctx.painter(layer, s).fill(s, 0., Color::black(0.42 * lib_t));
                 let hit_out = ctx.interact(backdrop_id, s, s, layer, Sense::Click);
                 if hit_out.clicked() && self.v.menu.is_none() {
@@ -485,7 +485,7 @@ impl Desk {
                 }
                 let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
                 Panel::new("library-drawer", drawer)
-                    .order(Order::Dialog)
+                    .order(Order::Modal)
                     .padding(0.)
                     .corner(t.radius)
                     .material(dense)
