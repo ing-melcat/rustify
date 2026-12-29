@@ -81,19 +81,13 @@ jobs:
             while [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; do sleep 2; done
             sleep 15
             adb shell wm dismiss-keyguard || true
-            if adb shell dumpsys window | grep -q "Application Not Responding"; then
-              adb shell am force-stop com.google.android.apps.nexuslauncher || true
-              sleep 3
-            fi
+            adb shell dumpsys window | grep -q "Application Not Responding" && adb shell am force-stop com.google.android.apps.nexuslauncher && sleep 3 || true
             adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb logcat -c
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n io.github.bourdon94m.rustify.mobile/.MainActivity
             sleep 35
-            if adb shell dumpsys window | grep -q "Application Not Responding"; then
-              adb shell am force-stop com.google.android.apps.nexuslauncher || true
-              sleep 2
-            fi
+            adb shell dumpsys window | grep -q "Application Not Responding" && adb shell am force-stop com.google.android.apps.nexuslauncher && sleep 2 || true
             adb shell am start -n io.github.bourdon94m.rustify.mobile/.MainActivity
             sleep 10
             adb logcat -d > logcat.txt || true

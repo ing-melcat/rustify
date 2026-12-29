@@ -84,7 +84,7 @@ fn the_mini_player_plays_likes_and_opens() {
     let liked = p.app.playback.liked.contains(&song);
     p.tap(370.0, 785.0);
     assert!(p.app.playback.playing && !p.app.nav.player);
-    p.tap(320.0, 785.0);
+    p.tap(274.0, 785.0);
     assert_ne!(p.app.playback.liked.contains(&song), liked);
     assert!(!p.app.nav.player);
     p.tap(150.0, 785.0);
@@ -111,7 +111,7 @@ fn every_control_of_the_player_answers() {
     p.tap(294.0, 703.0);
     let done = p.app.playback.position / p.app.playback.duration();
     assert!((done - 0.75).abs() < 0.01, "{done}");
-    p.tap(206.0, 865.0);
+    p.tap(241.0, 863.0);
     assert!(p.app.nav.queue);
     // The first song in the queue.
     let next = p.app.playback.queue[1];
@@ -145,9 +145,9 @@ fn the_clock_runs_only_while_playing() {
 fn a_phone_on_its_side_has_its_controls_at_the_right() {
     let mut p = Phone::sized(vec2(915.0, 412.0));
     // The tab bar stands beside the mini player.
-    p.tap(858.0, 352.0);
+    p.tap(785.0, 352.0);
     assert_eq!(p.app.nav.tab, Tab::Library);
-    p.tap(617.0, 352.0);
+    p.tap(545.0, 352.0);
     assert!(p.app.playback.playing && !p.app.nav.player);
     p.tap(200.0, 352.0);
     assert!(p.app.nav.player);
@@ -156,7 +156,7 @@ fn a_phone_on_its_side_has_its_controls_at_the_right() {
     p.tap(751.0, 298.0);
     assert_eq!(p.app.playback.index, 1);
     // The queue takes the place of the cover.
-    p.tap(837.0, 60.0);
+    p.tap(872.0, 60.0);
     assert!(p.app.nav.queue);
     let next = p.app.playback.queue[2];
     p.tap(150.0, 109.0);
