@@ -24,7 +24,7 @@ fn with_activity<T>(
         let activity = unsafe { env.as_cast_raw::<Global<JObject>>(&raw)? };
         f(env, activity.as_ref())
     })
-    .inspect_err(|e| eprintln!("rustify: a call into Android failed: {e}"))
+    .inspect_err(|e| log::warn!("a call into Android failed: {e}"))
     .ok()
 }
 
@@ -74,10 +74,25 @@ pub(crate) fn shared_storage(app: &AndroidApp) -> Option<PathBuf> {
 /// The class of the service, looked up where the class loader of the app is in reach: on the
 /// `android_main` thread.
 pub(crate) fn service_class(app: &AndroidApp) -> Option<Global<JClass<'static>>> {
-    with_activity(app, |env, _| {
-        let class = env.load_class(jni_str!(
-            "io.github.bourdon94m.rustify.mobile.PlayerService"
-        ))?;
+    with_activity(app, |env, activity| {
+        let loader = env
+            .call_method(
+                activity,
+                jni_str!("getClassLoader"),
+                jni_sig!("()Ljava/lang/ClassLoader;"),
+                &[],
+            )?
+            .l()?;
+        let name = env.new_string("io.github.bourdon94m.rustify.mobile.PlayerService")?;
+        let obj = env
+            .call_method(
+                &loader,
+                jni_str!("loadClass"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Class;"),
+                &[JValue::Object(&name)],
+            )?
+            .l()?;
+        let class = env.cast_local::<JClass>(obj)?;
         env.new_global_ref(class)
     })
 }

@@ -31,9 +31,6 @@ public final class MainActivity extends NativeActivity {
         // Before the native code starts, which may want the service at once.
         PlayerService.attach(getApplicationContext());
         super.onCreate(state);
-        View decor = getWindow().getDecorView();
-        decor.setFocusable(true);
-        decor.setFocusableInTouchMode(true);
     }
 
     @Override

@@ -78,13 +78,27 @@ jobs:
           emulator-options: -no-window -no-snapshot -noaudio -gpu swiftshader_indirect
           script: |
             adb wait-for-device
+            while [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" != "1" ]; do sleep 2; done
+            sleep 15
+            adb shell wm dismiss-keyguard || true
+            if adb shell dumpsys window | grep -q "Application Not Responding"; then
+              adb shell am force-stop com.google.android.apps.nexuslauncher || true
+              sleep 3
+            fi
+            adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS || true
             adb logcat -c
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -n io.github.bourdon94m.rustify.mobile/.MainActivity
-            sleep 45
+            sleep 35
+            if adb shell dumpsys window | grep -q "Application Not Responding"; then
+              adb shell am force-stop com.google.android.apps.nexuslauncher || true
+              sleep 2
+            fi
+            adb shell am start -n io.github.bourdon94m.rustify.mobile/.MainActivity
+            sleep 10
             adb logcat -d > logcat.txt || true
             adb exec-out screencap -p > screen.png || true
-            adb shell pidof io.github.bourdon94m.rustify.mobile && ! grep -q "am_proc_died.*rustify.mobile" logcat.txt && echo "RESULT: app is running after 45 s" || { echo "RESULT: app is not running after 45 s"; grep -iE 'rustify|AndroidRuntime|panic' logcat.txt | tail -80; exit 1; }
+            adb shell pidof io.github.bourdon94m.rustify.mobile && ! grep -q "am_proc_died.*rustify.mobile" logcat.txt && grep -q "rendering on" logcat.txt && echo "RESULT: app is rendering and running" || { echo "RESULT: app failed smoke check"; grep -iE 'rustify|wgpu|AndroidRuntime|panic|ANR in' logcat.txt | tail -100; exit 1; }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

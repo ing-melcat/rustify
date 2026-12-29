@@ -52,6 +52,7 @@ fn wake() {
 
 /// The body of `android_main`: a window on the app, until the activity goes.
 pub(crate) fn run(android: AndroidApp) {
+    log::info!("android_main: initializing mobile app");
     if SERVICE.get().is_none()
         && let Some(class) = platform::service_class(&android)
     {
@@ -84,12 +85,13 @@ pub(crate) fn run(android: AndroidApp) {
     if !first && let Some(device) = &mut lock(app).device {
         device.set_access(phone);
     }
+    log::info!("android_main: entering run_android");
     if let Err(e) = rust_glass::run_android(
         android.clone(),
         crate::options(),
         Window(app.clone(), android),
     ) {
-        eprintln!("rustify: {e}");
+        log::error!("run_android error: {e}");
     }
 }
 
