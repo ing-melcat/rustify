@@ -283,7 +283,9 @@ pub struct Context {
     pub screen: Rect,
     /// Physical pixels per point, from the display scale.
     pub pixels_per_point: f32,
-    /// Color behind everything.
+    /// Color behind everything. Below full opacity the desktop shows where nothing is painted, in
+    /// a window of an application that is [`see_through`](crate::App::see_through). Glass there
+    /// takes this color for what it cannot see.
     pub clear_color: Color,
     /// How far glass may be simplified to keep up with the display. Windows
     /// start with [`Quality::Auto`](crate::Quality::Auto), which steps down
@@ -310,6 +312,8 @@ pub struct Context {
     hits: Vec<Hit>,
     prev_hits: Vec<Hit>,
     pub(crate) hovered: Option<Id>,
+    /// The layer of the topmost widget under the pointer.
+    hover_layer: Option<usize>,
     scroll_target: [Option<Id>; 2],
     pub(crate) active: Option<Id>,
     pub(crate) focus: Option<Id>,
@@ -400,6 +404,7 @@ impl Context {
             hits: Vec::new(),
             prev_hits: Vec::new(),
             hovered: None,
+            hover_layer: None,
             scroll_target: [None; 2],
             active: None,
             focus: None,
@@ -457,11 +462,13 @@ impl Context {
         self.paint.reduce_transparency = self.theme.reduce_transparency;
         self.paint.flat = self.theme.flat;
         self.paint.increase_contrast = self.theme.increase_contrast;
+        self.paint.negative = false;
         self.text.begin_frame(ppp, time);
 
         std::mem::swap(&mut self.hits, &mut self.prev_hits);
         self.hits.clear();
         self.hovered = None;
+        self.hover_layer = None;
         self.scroll_target = [None; 2];
         if let Some(p) = self.input.pointer {
             let key = |h: &Hit, i: usize| {
@@ -499,6 +506,7 @@ impl Context {
             }
             if let Some((_, h)) = best {
                 self.hovered = Some(h.id);
+                self.hover_layer = Some(h.layer);
                 if self.input.pressed {
                     if h.sense != Sense::Hover {
                         self.active = Some(h.id);
@@ -832,12 +840,25 @@ impl Context {
             mask: 0,
             opacity: 1.0,
             hidden: self.hidden > 0,
+            turn: 0.0,
         }
     }
 
     /// True when the window uses the CPU rasterizer instead of GPU shaders.
     pub fn software_renderer(&self) -> bool {
         self.paint.software
+    }
+
+    /// Turns an interface that is drawn for a dark window into a light one: from here on greys are
+    /// painted as bright as they were dark, and dark glass is light. Colors, pictures and shadows
+    /// stay as they are. Ends with the frame. Returns what was set before, so that something with
+    /// a color of its own can be painted in between.
+    pub fn set_negative(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.paint.negative, on)
+    }
+    /// Whether greys are turned around, see [`Self::set_negative`].
+    pub fn negative(&self) -> bool {
+        self.paint.negative
     }
 
     /// Returns a painter for the whole window, behind all widgets.
@@ -849,6 +870,14 @@ impl Context {
     }
 
     // ----- input -----
+
+    /// Whether a widget on `layer` can take the pointer, or a higher layer covers it.
+    pub(crate) fn pointer_reaches(&self, layer: usize) -> bool {
+        self.hover_layer.is_none_or(|h| {
+            let (top, here) = (&self.layers[h], &self.layers[layer]);
+            (top.order, top.z) <= (here.order, here.z)
+        })
+    }
 
     /// Registers `rect` on `layer` for input and returns what happened to it.
     /// Parts outside `clip` do not react. Only the topmost widget under the
@@ -940,6 +969,10 @@ impl Context {
         self.focus = id;
         self.focus_seen = true;
     }
+    /// Whether the widget `id` has the keyboard now, also when it only got it in this frame.
+    pub fn has_focus(&self, id: Id) -> bool {
+        self.focus == Some(id)
+    }
     /// Moves keyboard focus among the widgets drawn so far, as Tab and Shift Tab do.
     pub fn step_focus(&mut self, by: i32) {
         self.move_focus(by);
@@ -1015,6 +1048,14 @@ impl Context {
     pub fn cancel_press(&mut self) {
         self.active = None;
     }
+    /// [`Context::cancel_press`], but only for a widget of `layer`. A press on
+    /// anything that floats above that layer goes on.
+    pub fn cancel_press_on(&mut self, layer: usize) {
+        // The last frame has all widgets, and the press found its own there.
+        if self.prev_hits.iter().any(|h| Some(h.id) == self.active && h.layer == layer) {
+            self.active = None
+        }
+    }
     /// Ends the current press without a click. Call it when the window system
     /// takes over the pointer to move or resize the window, because it keeps
     /// the release to itself. Returns `false` if the button is already up, when
@@ -1030,6 +1071,23 @@ impl Context {
     /// Returns `true` while any widget is being pressed or dragged.
     pub fn any_active(&self) -> bool {
         self.active.is_some()
+    }
+    /// Returns the order of the layer with the widget that takes a press at the
+    /// pointer, or `None` if a press there does nothing. Call it at the end of
+    /// a frame, because it goes by the widgets drawn so far.
+    pub fn pressable_at_pointer(&self) -> Option<Order> {
+        let p = self.input.pointer?;
+        let at = self.hits.iter().enumerate().filter(|(_, h)| h.scroll == 0 && h.rect.contains(p));
+        let (_, h) = at.max_by_key(|(i, h)| (self.layers[h.layer].order, self.layers[h.layer].z, *i))?;
+        (h.sense != Sense::Hover).then(|| self.layers[h.layer].order)
+    }
+    /// Returns the widgets in `area`, the uppermost first, with where they are, what they react to
+    /// and the orders of their layers. Like [`Self::pressable_at_pointer`] it goes by the widgets
+    /// drawn so far.
+    pub fn widgets_in(&self, area: Rect) -> Vec<(Rect, Sense, Order)> {
+        let mut found: Vec<(usize, &Hit)> = self.hits.iter().enumerate().filter(|(_, h)| h.scroll == 0 && h.rect.intersects(&area)).collect();
+        found.sort_by_key(|(i, h)| std::cmp::Reverse((self.layers[h.layer].order, self.layers[h.layer].z, *i)));
+        found.into_iter().map(|(_, h)| (h.rect, h.sense, self.layers[h.layer].order)).collect()
     }
 
     // ----- glass -----
@@ -1063,9 +1121,10 @@ impl Context {
             // Hysteresis keeps the style stable over mid tones. Dark appearance
             // only gives way to really bright content and the other way round.
             let (to_dark, to_light) = if dark_theme { (0.62, 0.78) } else { (0.30, 0.44) };
-            if a.is_dark && a.mean > to_light {
+            let mean = if self.paint.negative { 1.0 - a.mean } else { a.mean };
+            if a.is_dark && mean > to_light {
                 a.is_dark = false;
-            } else if !a.is_dark && a.mean < to_dark {
+            } else if !a.is_dark && mean < to_dark {
                 a.is_dark = true;
             }
         }
@@ -1160,6 +1219,12 @@ impl Context {
                 n.label = label.to_string();
             }
         }
+    }
+
+    /// Returns what has been painted in this frame, each layer from back to front.
+    #[cfg(feature = "marks")]
+    pub fn marks(&self) -> &[crate::paint::Mark] {
+        &self.paint.marks
     }
 
     /// Returns the nodes described so far this frame.
@@ -1419,6 +1484,11 @@ impl Context {
         self.host_commands.push(HostCommand::Copy(text.into()));
     }
 
+    /// Lays out `text`, for [`Painter::text_centered`] and its relatives.
+    pub fn layout_text(&mut self, text: &str, style: &TextStyle) -> std::rc::Rc<crate::text::TextLayout> {
+        self.text.layout(text, style)
+    }
+
     /// Returns the size of `text` in one line at `size` points.
     pub fn measure(&mut self, text: &str, size: f32, weight: Weight) -> Vec2 {
         self.text.layout(text, &TextStyle::new(size).weight(weight)).size
@@ -1536,6 +1606,44 @@ mod tests {
         run(&mut c, &[Event::PointerDown]);
         run(&mut c, &[Event::PointerUp]);
         assert_eq!(got, (false, true));
+    }
+
+    #[test]
+    fn a_higher_layer_keeps_hover_from_what_is_under_it() {
+        let mut c = Context::new();
+        let mut reached = (false, false);
+        let mut run = |c: &mut Context, ev: &[Event]| {
+            frame(c, ev, |c| {
+                let (low, high) = (c.layer(Id::new("page"), Order::Content), c.layer(Id::new("modal"), Order::Modal));
+                let (full, part) = (rect(0.0, 0.0, 200.0, 200.0), rect(0.0, 0.0, 100.0, 100.0));
+                c.interact(Id::new("row"), part, part, low, Sense::Hover);
+                c.interact(Id::new("block"), full, full, high, Sense::Click);
+                reached = (c.pointer_reaches(low), c.pointer_reaches(high));
+            });
+        };
+        run(&mut c, &[Event::PointerMoved(vec2(10.0, 10.0))]);
+        run(&mut c, &[]);
+        assert_eq!(reached, (false, true));
+    }
+
+    #[test]
+    fn tells_what_takes_a_press_at_the_pointer() {
+        let mut c = Context::new();
+        for (sense, x, want) in [
+            (Sense::Click, 10.0, Some(Order::Bar)),
+            // A surface that only covers what is below it.
+            (Sense::Hover, 10.0, None),
+            (Sense::Click, 60.0, Some(Order::Content)),
+            (Sense::Click, 150.0, None),
+        ] {
+            frame(&mut c, &[Event::PointerMoved(vec2(x, 10.0))], |c| {
+                let (a, b) = (c.layer(Id::new("a"), Order::Content), c.layer(Id::new("b"), Order::Bar));
+                let (page, bar) = (rect(0.0, 0.0, 100.0, 100.0), rect(0.0, 0.0, 50.0, 50.0));
+                c.interact(Id::new("bar"), bar, bar, b, sense);
+                c.interact(Id::new("page"), page, page, a, Sense::Click);
+            });
+            assert_eq!(c.pressable_at_pointer(), want, "{sense:?} at {x}");
+        }
     }
 
     #[test]

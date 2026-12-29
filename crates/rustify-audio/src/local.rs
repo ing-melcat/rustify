@@ -183,6 +183,12 @@ impl AsRef<[u8]> for AudioBytes {
 
 /// The furthest a song can be moved into another key, in semitones.
 pub const MAX_SHIFT: f32 = 12.;
+/// How much slower or faster than it was recorded a song can be played.
+pub const SONG_PACE: std::ops::RangeInclusive<f32> = 0.5..=1.5;
+
+pub(crate) fn song_pace(pace: f32) -> f32 {
+    if pace.is_finite() { pace.clamp(*SONG_PACE.start(), *SONG_PACE.end()) } else { 1. }
+}
 
 /// Keeps only the current decoded packet. The first is decoded synchronously
 /// so the output starts with a known rate, channel count and valid audio.
@@ -202,12 +208,36 @@ pub struct StreamDecoder {
     growing: Option<(Arc<GrowingAudio>, bool)>,
     /// How many semitones higher it is played.
     pub(crate) shift: f32,
+    /// How many times as fast it is played.
+    pub(crate) pace: f32,
+    /// Whether the pitch moves with the pace, like a record.
+    pub(crate) vinyl: bool,
+    /// What its samples are multiplied by.
+    pub(crate) gain: f32,
 }
 
 impl StreamDecoder {
     /// Plays in another key, as fast as before.
     pub fn transposed(mut self, semitones: f32) -> Self {
         self.shift = if semitones.is_finite() { semitones.clamp(-MAX_SHIFT, MAX_SHIFT) } else { 0. };
+        self
+    }
+
+    /// Plays at another tempo, in the same key unless `vinyl` is on.
+    pub fn paced(mut self, pace: f32) -> Self {
+        self.pace = song_pace(pace);
+        self
+    }
+
+    /// Lets the pitch move with the pace, as on a record.
+    pub fn vinyl(mut self, vinyl: bool) -> Self {
+        self.vinyl = vinyl;
+        self
+    }
+
+    /// Plays louder or quieter than it was made, whatever the volume is.
+    pub fn levelled(mut self, gain: f32) -> Self {
+        self.gain = if gain.is_finite() { gain.clamp(0., 8.) } else { 1. };
         self
     }
 
@@ -274,8 +304,19 @@ impl StreamDecoder {
         Self::open(Box::new(Cursor::new(AudioBytes(data, range))), ext)
     }
 
+    /// A whole file in memory. `ext` is a hint, as for [`decode_file_bytes`].
+    pub fn bytes(data: Arc<Vec<u8>>, ext: &str) -> Result<Self, String> {
+        let all = 0..data.len();
+        Self::open(Box::new(Cursor::new(AudioBytes(data, all))), ext)
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
+    }
+
+    /// 0 when the file does not say.
+    pub fn duration_ms(&self) -> u64 {
+        self.duration_ms
     }
 
     pub(crate) fn open(source: Box<dyn MediaSource>, ext: &str) -> Result<Self, String> {
@@ -321,6 +362,9 @@ impl StreamDecoder {
             duration_ms: 0,
             growing: None,
             shift: 0.,
+            pace: 1.,
+            vinyl: false,
+            gain: 1.,
         };
         if !stream.advance()? {
             return Err("decoded zero audio samples".into());
@@ -1119,5 +1163,15 @@ mod tests {
                 assert!((count as u64 / 2).abs_diff(220500 - frame) < 2500);
             }
         }
+    }
+    /// `RUSTIFY_REAL` is an MP3 file, such as a preview of Spotify.
+    #[test]
+    #[ignore = "needs a file of Spotify"]
+    fn real_previews_can_be_played() {
+        let bytes = std::fs::read(std::env::var("RUSTIFY_REAL").unwrap()).unwrap();
+        let audio = decode_file_bytes(bytes, "mp3").unwrap();
+        let loud = audio.samples.iter().fold(0f32, |a, s| a.max(s.abs()));
+        println!("{} ms, loudest {loud}", audio.frames() as u64 * 1000 / audio.sample_rate as u64);
+        assert!(loud > 0.01);
     }
 }

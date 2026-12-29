@@ -11,6 +11,17 @@ pub struct ActiveDownload {
     pub total: usize,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
+    /// The songs one after another, as far as they were known when it began.
+    pub songs: Vec<String>,
+}
+
+/// What is known about something that can be downloaded.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kept {
+    No,
+    Yes,
+    /// Songs that are done, of how many. Of a single song nobody knows how much is there: 0 of 0.
+    Loads(usize, usize),
 }
 
 #[derive(Clone)]
@@ -34,6 +45,13 @@ pub struct ActiveExport {
     pub source: String,
     pub canceling: bool,
     pub cancel: Arc<AtomicBool>,
+}
+
+impl Drop for ActiveExport {
+    /// It would go on with the old login and the old proxy after signing out or choosing another proxy.
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed)
+    }
 }
 
 pub fn default_download_dir() -> PathBuf {
@@ -263,6 +281,23 @@ impl Desk {
         }
     }
 
+    /// Whether a song or a list is downloaded, or on its way.
+    pub fn kept(&self, uri: &str) -> Kept {
+        if let Some(d) = &self.download {
+            if d.uri == canonical_uri(uri) {
+                return if d.total > 1 { Kept::Loads(d.done, d.total) } else { Kept::Loads(0, 0) }
+            }
+            if let Some(n) = d.songs.iter().position(|s| s == uri) {
+                if n == d.done {
+                    return Kept::Loads(0, 0)
+                } else if n < d.done {
+                    return Kept::Yes
+                }
+            }
+        }
+        if self.is_downloaded(uri) { Kept::Yes } else { Kept::No }
+    }
+
     /// Downloads one track for offline listening, without writing an export file.
     pub fn start_track_download(&mut self, ctx: &mut Context, track: &Track) {
         if !can_download(track) || self.is_downloaded(&track.uri) {
@@ -294,6 +329,7 @@ impl Desk {
             total: 1,
             canceling: false,
             cancel: cancel.clone(),
+            songs: Vec::new(),
         });
         self.jobs
             .download_playlist(uri, Some(snapshot), cancel, self.extra.download_quality);
@@ -323,7 +359,8 @@ impl Desk {
             _ => None,
         };
         let title = snapshot.as_ref().map(|p| p.title.clone()).unwrap_or_default();
-        let total = snapshot.as_ref().map_or(0, |p| p.download_uris().len());
+        let songs = snapshot.as_ref().map_or_else(Vec::new, |p| p.download_uris());
+        let total = songs.len();
         let cancel = Arc::new(AtomicBool::new(false));
         self.download = Some(ActiveDownload {
             uri: uri.clone(),
@@ -332,6 +369,7 @@ impl Desk {
             total,
             canceling: false,
             cancel: cancel.clone(),
+            songs,
         });
         self.jobs
             .download_playlist(uri, snapshot, cancel, self.extra.download_quality);
@@ -445,7 +483,7 @@ impl Desk {
 
     /// Status at the top of the open library while a download runs. Returns how far
     /// the rest of the panel moves down for it.
-    pub fn spotify_download_header(&mut self, ui: &mut Ui, a: Rect) -> f32 {
+    pub fn download_header(&mut self, ui: &mut Ui, a: Rect) -> f32 {
         let active = self.download.is_some() || self.v.export.is_some();
         let show = ui
             .ctx
@@ -483,12 +521,12 @@ impl Desk {
             ui.clip = ui.clip.intersect(clip);
             ui.opacity = opacity * show;
             let inner = rect(a.left() + 16., a.top() + 12., a.width() - 32., 26.);
-            text(ui, inner, title, 14., Weight::Bold, WHITE);
+            text(ui, inner, title, 14., Weight::Bold, text_color());
             if !count.is_empty() {
-                right(ui, inner, &count, 13., Weight::Semibold, WHITE);
+                right(ui, inner, &count, 13., Weight::Semibold, text_color());
             }
             let track = rect(inner.left(), a.top() + 38., inner.width(), 4.);
-            ui.painter().fill(track, Corner::Capsule, Color::white(0.11));
+            ui.painter().fill(track, Corner::Capsule, text_color().fade(0.15));
             let w = track.width() * bar;
             if w > 0.5 {
                 let fill = rect(track.left(), track.top(), w.max(4.), track.height());
@@ -500,7 +538,7 @@ impl Desk {
 
     /// Compact ring above the covers of the folded rail while a download runs, at the top of `a`.
     /// Returns how far the covers move down for it.
-    pub fn spotify_rail_download(&mut self, ui: &mut Ui, a: Rect) -> f32 {
+    pub fn rail_download(&mut self, ui: &mut Ui, a: Rect) -> f32 {
         let show = ui
             .ctx
             .animate_bool(
@@ -575,4 +613,12 @@ impl Desk {
         }
         shift
     }
+}
+
+#[test]
+fn an_export_ends_with_the_session_it_belongs_to() {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let export = ActiveExport { id: 1, current: String::new(), done: 0, total: 2, source: String::new(), canceling: false, cancel: cancel.clone() };
+    drop(Some(export));
+    assert!(cancel.load(Ordering::Relaxed));
 }

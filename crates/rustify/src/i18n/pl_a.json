@@ -1,4 +1,5 @@
 {
+ "Added by": "Dodane przez",
  "## What’s new": "## Co nowego",
  ", selected": ", wybrano",
  "0 dB": "0 dB",
@@ -19,7 +20,7 @@
  "A newer version is installed. Download the latest Setup.": "Zainstalowana jest nowsza wersja. Pobierz najnowszy instalator.",
  "APPIMAGE": "APPIMAGE",
  "AUTOBIOGRAPHY": "AUTOBIOGRAFIA",
- "About": "O aplikacji",
+ "About": "O wykonawcy",
  "About Rustify": "O Rustify",
  "About the artist": "O wykonawcy",
  "Accept": "Akceptuj",
@@ -351,7 +352,7 @@
  "Move down": "Przesuń w dół",
  "Move to bottom": "Przesuń na dół",
  "Move to top": "Przesuń na górę",
- "Move to:": "Przenieś do:",
+ "Move to folder": "Przenieś do folderu",
  "Move up": "Przesuń w górę",
  "Other": "Inne",
  "Pinned": "Przypięto",
@@ -450,5 +451,12 @@
  "Episode / Chapter": "Odcinek / rozdział",
  "Version {version}  ·  {status}": "Wersja {version}  ·  {status}",
  "Clear cache  ·  {size} MB": "Wyczyść pamięć podręczną  ·  {size} MB",
- "Source: {sources}": "Źródło: {sources}"
+ "Source: {sources}": "Źródło: {sources}",
+ "AutoPlay": "Autoodtwarzanie",
+ "Continue Playing": "Odtwarzaj dalej",
+ "Vinyl": "Winyl",
+ "Pitch follows speed": "Wysokość dźwięku podąża za tempem",
+ "Pitch follows speed. Press the BPM next to a song on the player to change only that one.": "Wysokość dźwięku podąża za tempem. Naciśnij BPM obok utworu w odtwarzaczu, aby zmienić tylko ten utwór.",
+ "All songs go over into each other": "Wszystkie utwory płynnie przechodzą w siebie",
+ "Mix all songs": "Miksuj wszystkie utwory"
 }

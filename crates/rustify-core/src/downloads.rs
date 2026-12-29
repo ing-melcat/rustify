@@ -43,6 +43,8 @@ pub struct OfflinePlaylist {
     pub color: Option<u32>,
     pub tracks: Vec<Track>,
     pub uids: Vec<String>,
+    pub members: Vec<crate::catalog::PlaylistMember>,
+    pub added_by: Vec<crate::catalog::PlaylistMember>,
     pub total_tracks: u64,
     pub total_ms: u64,
     pub kind: OfflineKind,
@@ -65,6 +67,8 @@ impl From<&PlaylistPage> for OfflinePlaylist {
             color: p.color,
             tracks: p.tracks.clone(),
             uids: p.uids.clone(),
+            members: p.members.clone(),
+            added_by: p.added_by.clone(),
             total_tracks: p.total_tracks,
             total_ms: p.total_ms,
             ..Default::default()
@@ -107,6 +111,7 @@ impl OfflinePlaylist {
             album_type: self.album_type.clone(),
             label: self.label.clone(),
             copyright: self.copyright.clone(),
+            feed: None,
         }
     }
 
@@ -121,12 +126,17 @@ impl OfflinePlaylist {
             color: self.color,
             tracks: self.tracks.clone(),
             uids: self.uids.clone(),
+            members: self.members.clone(),
+            added_by: self.added_by.clone(),
             total_tracks: self.total_tracks.max(self.tracks.len() as u64),
             total_ms: if self.total_ms > 0 {
                 self.total_ms
             } else {
                 self.tracks.iter().map(|t| t.duration_ms).sum()
             },
+            feed: None,
+            made_for: String::new(),
+            public: None,
         }
     }
 
@@ -388,6 +398,7 @@ impl OfflineManifest {
         for playlist in self.playlists.values_mut() {
             let mut kept = Vec::with_capacity(playlist.tracks.len());
             let mut kept_uids = Vec::with_capacity(playlist.uids.len());
+            let mut kept_by = Vec::with_capacity(playlist.added_by.len());
             for (i, track) in playlist.tracks.iter().enumerate() {
                 if track.uri == uri {
                     removed = true;
@@ -396,11 +407,17 @@ impl OfflineManifest {
                     if let Some(uid) = playlist.uids.get(i) {
                         kept_uids.push(uid.clone());
                     }
+                    if let Some(by) = playlist.added_by.get(i) {
+                        kept_by.push(by.clone());
+                    }
                 }
             }
             if kept.len() != playlist.tracks.len() {
                 playlist.tracks = kept;
                 playlist.uids = kept_uids;
+                if !playlist.added_by.is_empty() {
+                    playlist.added_by = kept_by;
+                }
                 playlist.total_tracks = playlist.tracks.len() as u64;
                 playlist.total_ms = playlist.tracks.iter().map(|t| t.duration_ms).sum();
             }
@@ -504,6 +521,7 @@ impl OfflineManifest {
                     count: Some(p.tracks.len() as u64),
                     added_at: String::new(),
                     played_at: String::new(),
+                    year: None,
                 }
             })
             .collect();
