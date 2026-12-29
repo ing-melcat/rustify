@@ -416,7 +416,8 @@ impl Rustify {
     }
 
     fn storage_card(&mut self, ui: &mut Ui) {
-        let card_h = 16.0 + 30.0 + 8.0 + 24.0 + TOUCH + 16.0;
+        let needs_local_access = self.device.as_ref().is_some_and(|d| !d.granted);
+        let card_h = 16.0 + 30.0 + 8.0 + 24.0 + TOUCH + 16.0 + if needs_local_access { 56.0 } else { 0.0 };
         let card = padded_row(ui, card_h);
         plate(ui, card, 16.0, 0.0);
         let inner = card.shrink2(vec2(PAD, 0.0));
@@ -441,6 +442,19 @@ impl Rustify {
         let chips_area = sub(inner, 0.0, 78.0, w, TOUCH);
         if let Some(picked) = card_chips(ui, "cache", chips_area, &cache_labels, current) {
             self.cache_limit_mb = limits[picked];
+        }
+
+        if needs_local_access {
+            let btn = sub(inner, 0.0, 78.0 + TOUCH + 8.0, w, 44.0);
+            let (tapped, down) = tap(ui, "allow-local-audio", btn, "Allow local audio access");
+            ui.painter().fill(btn, Corner::Capsule, Color::white(0.12 + 0.08 * down));
+            centered(ui, btn, "Allow local audio access", 14.0, Weight::Semibold, WHITE);
+            if tapped {
+                let now = ui.ctx.time;
+                if let Some(device) = &mut self.device {
+                    device.request(now);
+                }
+            }
         }
     }
 }

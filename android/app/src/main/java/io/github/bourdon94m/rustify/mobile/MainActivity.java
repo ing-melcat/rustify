@@ -1,12 +1,16 @@
 package io.github.bourdon94m.rustify.mobile;
 
 import android.Manifest;
+import android.app.Activity;
 import android.app.NativeActivity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 
 /** The window of the app. Everything in it is drawn by the native code. */
 public final class MainActivity extends NativeActivity {
@@ -17,6 +21,9 @@ public final class MainActivity extends NativeActivity {
     /** Tells the native code to let go of this activity. */
     private static native void nativeDestroyed();
 
+    /** Forwards Unicode text committed via soft-keyboard ACTION_MULTIPLE events. */
+    private static native void nativeCommitCodePoint(int codePoint);
+
     private static MainActivity front;
 
     @Override
@@ -24,6 +31,9 @@ public final class MainActivity extends NativeActivity {
         // Before the native code starts, which may want the service at once.
         PlayerService.attach(getApplicationContext());
         super.onCreate(state);
+        View decor = getWindow().getDecorView();
+        decor.setFocusable(true);
+        decor.setFocusableInTouchMode(true);
     }
 
     @Override
@@ -44,6 +54,41 @@ public final class MainActivity extends NativeActivity {
     protected void onDestroy() {
         nativeDestroyed();
         super.onDestroy();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_MULTIPLE
+                && event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN) {
+            String chars = event.getCharacters();
+            if (chars != null && !chars.isEmpty()) {
+                chars.codePoints().forEach(MainActivity::nativeCommitCodePoint);
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    /** Shows or hides the soft keyboard safely on the Java UI thread. */
+    public static void setImeVisible(final Activity activity, final boolean visible) {
+        if (activity == null) {
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            InputMethodManager imm =
+                    (InputMethodManager) activity.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm == null) {
+                return;
+            }
+            View decor = activity.getWindow().getDecorView();
+            if (visible) {
+                decor.setFocusableInTouchMode(true);
+                decor.requestFocus();
+                imm.showSoftInput(decor, InputMethodManager.SHOW_IMPLICIT);
+            } else {
+                imm.hideSoftInputFromWindow(decor.getWindowToken(), 0);
+            }
+        });
     }
 
     /** Asks once for the right to notify, if the app is in front. Playback does not need it. */

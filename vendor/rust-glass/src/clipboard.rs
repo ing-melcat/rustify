@@ -3,9 +3,8 @@ use winit::event_loop::ActiveEventLoop;
 pub(crate) enum Clipboard {
     #[cfg(not(target_os = "android"))]
     System(arboard::Clipboard),
-    /// Android's own needs JNI. This one is private to the process.
     #[cfg(target_os = "android")]
-    Local(Option<String>),
+    Android,
     #[cfg(target_os = "linux")]
     Wayland(smithay_clipboard::Clipboard),
 }
@@ -23,7 +22,7 @@ impl Clipboard {
         #[cfg(not(target_os = "android"))]
         return arboard::Clipboard::new().ok().map(Self::System);
         #[cfg(target_os = "android")]
-        Some(Self::Local(None))
+        Some(Self::Android)
     }
 
     pub fn set_text(&mut self, text: String) {
@@ -33,7 +32,7 @@ impl Clipboard {
                 let _ = c.set_text(text);
             }
             #[cfg(target_os = "android")]
-            Self::Local(c) => *c = Some(text),
+            Self::Android => crate::android::clipboard_set(&text),
             #[cfg(target_os = "linux")]
             Self::Wayland(c) => c.store(text),
         }
@@ -44,7 +43,7 @@ impl Clipboard {
             #[cfg(not(target_os = "android"))]
             Self::System(c) => c.get_text().ok(),
             #[cfg(target_os = "android")]
-            Self::Local(c) => c.clone(),
+            Self::Android => crate::android::clipboard_get(),
             #[cfg(target_os = "linux")]
             Self::Wayland(c) => c.load().ok(),
         }

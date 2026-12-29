@@ -293,16 +293,15 @@ impl Rustify {
         Self::with(Playback::new(Arc::default()), Some(device))
     }
 
-    /// What stands in the way of the music.
+    /// What stands in the way of the music. In online Spotify mode the app opens straight
+    /// into the mobile UI without blocking on local storage permission.
     pub fn gate(&self) -> Gate {
-        let g = self
-            .device
-            .as_ref()
-            .map_or(Gate::Open, |d| d.gate(&self.playback.library));
-        if g == Gate::Empty && self.streaming.is_some() {
+        if self.streaming.is_some() {
             return Gate::Open;
         }
-        g
+        self.device
+            .as_ref()
+            .map_or(Gate::Open, |d| d.gate(&self.playback.library))
     }
 
     pub(crate) fn apply_eq(&self) {

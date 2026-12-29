@@ -339,3 +339,13 @@ pub extern "system" fn Java_io_github_bourdon94m_rustify_mobile_MainActivity_nat
 ) {
     wake();
 }
+
+/// `MainActivity.nativeCommitCodePoint`, forwarded from soft-keyboard `ACTION_MULTIPLE` events.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_bourdon94m_rustify_mobile_MainActivity_nativeCommitCodePoint(
+    _env: *mut std::ffi::c_void,
+    _class: *mut std::ffi::c_void,
+    code_point: i32,
+) {
+    rust_glass::push_committed_codepoint(code_point);
+}

@@ -409,11 +409,23 @@ pub fn run(options: Options, app: impl App + 'static) -> Result<(), String> {
 /// Returns an error when the window or the GPU cannot be set up. The event
 /// loop can only be made once in a process.
 #[cfg(target_os = "android")]
+static ANDROID_APP: std::sync::Mutex<Option<winit::platform::android::activity::AndroidApp>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(target_os = "android")]
+pub(crate) fn android_app() -> Option<winit::platform::android::activity::AndroidApp> {
+    ANDROID_APP.lock().ok().and_then(|g| g.clone())
+}
+
+#[cfg(target_os = "android")]
 pub fn run_android(
     android: winit::platform::android::activity::AndroidApp,
     options: Options,
     ui: impl App + 'static,
 ) -> Result<(), String> {
+    if let Ok(mut slot) = ANDROID_APP.lock() {
+        *slot = Some(android.clone());
+    }
     use winit::platform::android::EventLoopBuilderExtAndroid;
     let mut builder = EventLoop::<HostEvent>::with_user_event();
     builder.with_android_app(android);
@@ -462,7 +474,7 @@ impl<A: App> Host<A> {
         let o = &self.options;
         let attrs = Window::default_attributes()
             .with_decorations(self.app.decorations())
-            .with_transparent(self.app.corner_radius() > 0.0)
+            .with_transparent(!cfg!(target_os = "android") && self.app.corner_radius() > 0.0)
             .with_title(&o.title)
             .with_inner_size(LogicalSize::new(o.size.0, o.size.1))
             .with_min_inner_size(LogicalSize::new(o.min_size.0, o.min_size.1))
@@ -549,6 +561,24 @@ impl<A: App> Host<A> {
                     }
                 }
             }
+        } else if cfg!(target_os = "android") && std::env::var_os("WGPU_BACKEND").is_none() {
+            let vk = open(Gpu::instance_for(wgpu::Backends::VULKAN), false);
+            match vk {
+                Ok(pair) => pair,
+                Err(vk_err) => {
+                    log::warn!("Vulkan unavailable on Android ({vk_err}), trying OpenGL ES");
+                    match open(Gpu::instance_for(wgpu::Backends::GL), false) {
+                        Ok(pair) => pair,
+                        Err(gl_err) => {
+                            log::warn!("OpenGL ES unavailable on Android ({gl_err}), trying fallback adapter");
+                            open(Gpu::instance_for(wgpu::Backends::VULKAN | wgpu::Backends::GL), true)
+                                .map_err(|fb_err| {
+                                    format!("no usable Android graphics adapter (Vulkan: {vk_err}; GL: {gl_err}; fallback: {fb_err})")
+                                })?
+                        }
+                    }
+                }
+            }
         } else {
             match open(Gpu::instance(), false) {
                 Ok(gpu) => gpu,
@@ -615,20 +645,36 @@ impl<A: App> Host<A> {
         let opened = self.open_window(el, p.maximized, p.fullscreen).and_then(|(window, access)| {
             let surface = p.gpu.instance.create_surface(window.clone()).map_err(|e| e.to_string())?;
             let caps = surface.get_capabilities(&p.gpu.adapter);
+            let mut format_changed = false;
             if !caps.formats.contains(&p.config.format) {
-                return Err("the surface has another format than the one before".into());
+                if cfg!(target_os = "android") && !caps.formats.is_empty() {
+                    let format = caps
+                        .formats
+                        .iter()
+                        .copied()
+                        .find(|f| matches!(f, wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Rgba8Unorm))
+                        .unwrap_or(caps.formats[0]);
+                    p.config.format = format;
+                    format_changed = true;
+                } else {
+                    return Err("the surface has another format than the one before".into());
+                }
             }
             let corner = round_corners(&window, &caps, &mut p.config, self.app.corner_radius());
-            Ok((window, access, surface, corner))
+            Ok((window, access, surface, corner, format_changed))
         });
         match opened {
-            Ok((window, access, surface, corner)) => {
+            Ok((window, access, surface, corner, format_changed)) => {
                 // Makes the first frame configure the surface.
                 p.config.width = 0;
                 self.app.host_window(window.clone());
                 let Parked { gpu, config, mut renderer, .. } = p;
-                // GPU texture contents are stale after suspend; force a full redraw.
-                if let Some(r) = &mut renderer { r.invalidate_damage(); }
+                if format_changed {
+                    renderer = Some(Renderer::new(&gpu, config.format));
+                } else if let Some(r) = &mut renderer {
+                    // GPU texture contents are stale after suspend; force a full redraw.
+                    r.invalidate_damage();
+                }
                 self.live = Some(Live { window, gpu, surface, config, renderer, raster: None, corner, cursor: Cursor::Default, access, ime: None });
             }
             Err(e) => {
@@ -668,6 +714,10 @@ impl<A: App> Host<A> {
         let ppp = pixels_per_point(PhysicalSize { width, height }, scale, self.app.zoom(), self.options.min_size);
         let size = vec2(width as f32, height as f32) / ppp;
         let mut events = std::mem::take(&mut self.events);
+        #[cfg(target_os = "android")]
+        for t in crate::android::take_committed_text() {
+            events.push(Event::Text(t));
+        }
         // A new scale moves everything under a pointer that rests.
         let old = self.ctx.pixels_per_point;
         if old != ppp
@@ -698,13 +748,23 @@ impl<A: App> Host<A> {
                 Some(r) => {
                     if live.ime.is_none() {
                         live.window.set_ime_allowed(true);
+                        #[cfg(target_os = "android")]
+                        if let Some(app) = &self.android {
+                            crate::android::set_ime_visible(app, true);
+                        }
                     }
                     live.window.set_ime_cursor_area(
                         PhysicalPosition::new(r.min.x * ppp, r.min.y * ppp),
                         PhysicalSize::new(r.width().max(1.0) * ppp, r.height().max(1.0) * ppp),
                     );
                 }
-                None => live.window.set_ime_allowed(false),
+                None => {
+                    live.window.set_ime_allowed(false);
+                    #[cfg(target_os = "android")]
+                    if let Some(app) = &self.android {
+                        crate::android::set_ime_visible(app, false);
+                    }
+                }
             }
             live.ime = self.ctx.ime_area;
         }
@@ -1298,16 +1358,22 @@ fn open_url(u: &str) {
     if !(u.starts_with("https://") || u.starts_with("http://")) {
         return;
     }
+    #[cfg(target_os = "android")]
+    {
+        if let Some(app) = android_app() {
+            crate::android::open_url(&app, u);
+        }
+        return;
+    }
     #[cfg(target_os = "windows")]
     let r = open_url_windows(u);
     // Something has to wait for the program, or it stays in the process list until this one ends.
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     let r = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" })
         .arg(u)
         .spawn()
         .map(|mut child| drop(std::thread::spawn(move || child.wait())));
-    #[cfg(target_os = "android")]
-    let r = Err::<(), _>(std::io::Error::from(std::io::ErrorKind::Unsupported));
+    #[cfg(not(target_os = "android"))]
     if let Err(e) = r {
         log::warn!("could not open {u}: {e}");
     }

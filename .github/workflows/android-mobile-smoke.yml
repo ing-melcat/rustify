@@ -1,0 +1,95 @@
+name: Android Mobile Smoke Test
+
+on:
+  push:
+    branches:
+      - android-mobile
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Unit tests (rust-glass + rustify-mobile)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libssl-dev pkg-config
+      - name: Run rust-glass and rustify-mobile tests
+        run: cargo test -p rust-glass -p rustify-mobile
+
+  emulator:
+    name: Emulator (API 34, x86_64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+          add-to-path: true
+      - name: NDK toolchain for the Rust build
+        run: |
+          TC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "CC_x86_64_linux_android=$TC/x86_64-linux-android26-clang" >> "$GITHUB_ENV"
+          echo "AR_x86_64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$TC/x86_64-linux-android26-clang" >> "$GITHUB_ENV"
+      - name: Build librustify_mobile.so (x86_64)
+        run: cargo build --release --target x86_64-linux-android -p rustify-mobile
+      - name: Put the library into the Gradle project
+        run: |
+          mkdir -p android/app/src/main/jniLibs/x86_64
+          cp target/x86_64-linux-android/release/librustify_mobile.so android/app/src/main/jniLibs/x86_64/
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the debug APK
+        run: cd android && gradle --no-daemon -PrustifyAbi=x86_64 :app:assembleDebug
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the app on the emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -noaudio -gpu swiftshader_indirect
+          script: |
+            adb wait-for-device
+            adb logcat -c
+            adb install -r android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -n io.github.bourdon94m.rustify.mobile/.MainActivity
+            sleep 45
+            adb logcat -d > logcat.txt || true
+            adb exec-out screencap -p > screen.png || true
+            adb shell pidof io.github.bourdon94m.rustify.mobile && ! grep -q "am_proc_died.*rustify.mobile" logcat.txt && echo "RESULT: app is running after 45 s" || { echo "RESULT: app is not running after 45 s"; grep -iE 'rustify|AndroidRuntime|panic' logcat.txt | tail -80; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-logs
+          path: |
+            logcat.txt
+            screen.png
+          if-no-files-found: warn
