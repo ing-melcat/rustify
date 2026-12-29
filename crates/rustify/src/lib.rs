@@ -343,13 +343,15 @@ impl Rustify {
             let (secondary, primary) = updater::two_buttons(ui, a, if start { tr("Retry") } else { tr("Cancel") });
             if let Some(form) = &mut self.proxy {
                 welcome_header(ui, tr("Proxy settings"), "", t, false);
-                text_snug(ui, sub(a, 0., 124., w - 276., 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
-                form.mode(ui, sub(a, w - 266., 124., 266., 36.));
+                let mode_w = 266f32.min((w - 110.).max(160.));
+                text_snug(ui, sub(a, 0., 124., (w - mode_w - 10.).max(40.), 36.), tr("Proxy type"), 15., Weight::Medium, WHITE);
+                form.mode(ui, sub(a, w - mode_w, 124., mode_w, 36.));
                 // Escape first leaves the field. That happens while it is drawn, so ask before.
                 let typing = form.typing;
+                let back = cfg!(target_os = "android") && ui.ctx.input.take_back();
                 ui.in_rect("proxy", sub(a, 0., 172., w, 122.), |ui| form.fields(ui));
                 let applied = ui.add_enabled(form.ready(), |ui| update_primary(ui, primary, tr("Apply and reconnect"), false, 0., false)) && form.apply(ui.ctx);
-                if applied || update_secondary(ui, secondary, tr("Cancel")) || !typing && ui.ctx.input.take_key(Key::Escape) {
+                if applied || update_secondary(ui, secondary, tr("Cancel")) || back || !typing && ui.ctx.input.take_key(Key::Escape) {
                     self.proxy = None
                 }
                 if applied && !(signed_out().exists() && matches!(self.auth, Auth::Start(_))) {
@@ -372,7 +374,8 @@ impl Rustify {
                         t,
                         false,
                     );
-                    let code_box = sub(a, 80., 147., w - 160., 68.);
+                    let code_pad = if w < 420. { 16. } else { 80. };
+                    let code_box = sub(a, code_pad, 147., (w - 2. * code_pad).max(120.), 68.);
                     surface(ui, code_box, 21., 0.25);
                     center_snug(ui, code_box.shrink(8.), code, 36., Weight::Bold, ACCENT);
                     center_snug(
@@ -405,6 +408,7 @@ impl Rustify {
                     ui.ctx.request_repaint_after(Duration::from_millis(250));
                     if update_secondary(ui, secondary, tr("Cancel"))
                         || ui.ctx.input.take_key(Key::Escape)
+                        || (cfg!(target_os = "android") && ui.ctx.input.take_back())
                     {
                         if let Some(task) = self.task.take() {
                             task.abort()
@@ -460,6 +464,9 @@ impl Rustify {
                 let size = ui.ctx.measure(label, 14., Weight::Semibold).x + 36.;
                 if pill(ui, "proxy-settings", sub(a, (w - size) * 0.5, 255., size, 34.), label, None, false) {
                     self.proxy = Some(proxy::Form::default())
+                }
+                if cfg!(target_os = "android") && ui.ctx.input.take_back() {
+                    ui.ctx.move_to_background();
                 }
             }
         });
@@ -676,6 +683,8 @@ impl App for Rustify {
                     Some(d) => d.set_skin(ctx, skin),
                     None => skin::store(skin),
                 }
+            } else if cfg!(target_os = "android") && ctx.input.take_back() {
+                ctx.move_to_background();
             }
         } else if let Some(d) = self.desk.as_mut() {
             d.tick(ctx);
@@ -959,19 +968,15 @@ pub extern "system" fn Java_dev_rustify_app_PlaybackService_nativeControl(
     rust_glass::push_media_command(action);
 }
 
-/// Committed Unicode text from Android soft keyboard (`MainActivity.nativeCommitText`).
+/// Committed Unicode code point from Android soft keyboard (`MainActivity.nativeCommitCodePoint`).
 #[cfg(target_os = "android")]
 #[no_mangle]
-pub extern "system" fn Java_dev_rustify_app_MainActivity_nativeCommitText(
-    env: *mut std::ffi::c_void,
+pub extern "system" fn Java_dev_rustify_app_MainActivity_nativeCommitCodePoint(
+    _env: *mut std::ffi::c_void,
     _class: *mut std::ffi::c_void,
-    text: *mut std::ffi::c_void,
+    code_point: i32,
 ) {
-    if !env.is_null() && !text.is_null() {
-        unsafe {
-            rust_glass::push_committed_text_jni(env, text);
-        }
-    }
+    rust_glass::push_committed_codepoint(code_point);
 }
 
 /// Android entry point: NativeActivity calls this from `librustify_app.so`.

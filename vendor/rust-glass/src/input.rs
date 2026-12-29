@@ -378,6 +378,11 @@ impl Input {
         }
     }
 
+    /// Cancels a pending long press when a touch drag turns into scrolling.
+    pub(crate) fn disarm_long_press(&mut self) {
+        self.long_press_armed = false;
+    }
+
     /// The end of the press waits for the next frame.
     pub(crate) fn pending(&self) -> bool {
         self.waiting.iter().any(|e| matches!(e, Event::PointerUp | Event::PointerCanceled | Event::Focus(false)))

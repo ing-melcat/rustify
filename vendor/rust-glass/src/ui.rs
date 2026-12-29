@@ -212,10 +212,14 @@ impl<'a> Ui<'a> {
         self.interact(id, r, sense)
     }
 
-    /// Senses input on `rect` without taking space. On Android the area that answers to a press
-    /// grows to a touch target; the drawing stays as it is.
+    /// Senses input on `rect` without taking space. On Android interactive controls grow to a
+    /// 48pt touch target while `Sense::Hover` blockers keep their drawn bounds.
     pub fn interact(&mut self, id: Id, rect: Rect, sense: Sense) -> Response {
-        let area = if cfg!(target_os = "android") { touch_target(rect) } else { rect };
+        let area = if cfg!(target_os = "android") && sense != Sense::Hover {
+            touch_target(rect)
+        } else {
+            rect
+        };
         if !self.enabled {
             // It still covers what is below it.
             let res = self.ctx.interact(id, area, self.clip, self.layer, Sense::Hover);

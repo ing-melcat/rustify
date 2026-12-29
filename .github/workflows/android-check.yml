@@ -45,5 +45,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-check-log
-          path: check.log
+          path: |
+            check.log
+            check-app.log
           if-no-files-found: ignore
+
+  test:
+    name: cargo test (workspace)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.90.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libvulkan-dev libssl-dev pkg-config
+      - name: Run workspace unit tests
+        run: cargo test --workspace

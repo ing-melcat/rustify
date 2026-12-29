@@ -13,14 +13,19 @@
 
     <application
         android:label="Rustify"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:allowBackup="false"
         android:hasCode="true">
 
-        <!-- NativeActivity loads librustify_app.so and calls android_main. -->
+        <!-- MainActivity extends NativeActivity to load librustify_app.so and call android_main. -->
         <activity
-            android:name="android.app.NativeActivity"
+            android:name=".MainActivity"
             android:exported="true"
-            android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode">
+            android:launchMode="singleTop"
+            android:enableOnBackInvokedCallback="false"
+            android:windowSoftInputMode="adjustNothing"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode|density">
             <meta-data android:name="android.app.lib_name" android:value="rustify_app" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

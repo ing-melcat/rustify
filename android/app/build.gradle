@@ -11,7 +11,7 @@ android {
         minSdk 26
         targetSdk 34
         versionCode 1
-        versionName '0.2.1'
+        versionName '0.2.2'
         // The Rust library is built for arm64 only; add abis here together with the cargo targets in android.yml.
         ndk {
             // The emulator smoke test builds x86_64 with -PrustifyAbi=x86_64.

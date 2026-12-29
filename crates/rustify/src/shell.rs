@@ -68,8 +68,32 @@ fn inspector_width_for(saved: f32, usual: f32, max: f32) -> f32 {
 }
 
 impl Desk {
+    /// Whether any modal, drawer, pane, search or expanded player is open to close on Android Back.
+    fn has_open_overlay(&self) -> bool {
+        self.updater.visible()
+            || self.v.cover_view.is_some()
+            || self.v.credits.is_some()
+            || self.v.artist_modal.is_some()
+            || self.dj.open
+            || self.v.menu.is_some()
+            || self.v.feed.is_some()
+            || self.v.search_history_open
+            || self.v.suggest_open
+            || self.v.mobile_library
+            || self.v.library_typing
+            || self.v.searching
+            || self.v.editing
+            || self.v.fullscreen
+            || self.v.pane != Pane::None
+            || self.v.expanded
+            || self.v.library_search
+    }
     /// Closes the topmost thing, one per press.
     fn escape(&mut self, ctx: &mut Context) {
+        if self.v.mobile_library {
+            self.v.mobile_library = false;
+            return;
+        }
         if self.updater.visible() {
             let now = ctx.time;
             self.updater.dismiss(now);
@@ -150,6 +174,20 @@ impl Desk {
         }
         if ctx.input.take_key(Key::Escape) {
             self.escape(ctx);
+            return;
+        }
+        #[cfg(target_os = "android")]
+        if ctx.input.take_back() {
+            if ctx.close_popups() {
+                return;
+            }
+            if self.has_open_overlay() {
+                self.escape(ctx);
+            } else if !self.v.past.is_empty() {
+                self.history_back();
+            } else {
+                ctx.move_to_background();
+            }
             return;
         }
         if self.updater.visible()
@@ -308,6 +346,7 @@ impl Desk {
         let (t, s) = (self.look, chrome::clear_bottom(ctx.screen));
         let gap = t.gap;
         self.v.library_typing = false;
+        let phone = s.width() < 600.;
         let top = if self.v.fullscreen { gap } else { chrome::top_inset(42.) };
         let side_open = self.v.pane != Pane::None;
         if side_open {
@@ -319,16 +358,24 @@ impl Desk {
         let alone = mix_full >= 0.999;
         let slide = |ctx: &mut Context, name: &str, on: bool| ctx.animate_bool(Id::new(name), on, SLIDE).clamp(0., 1.);
         let pane = slide(ctx, "inspector", side_open);
-        let most = s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN;
-        let inspector_max = inspector_max_for(most, gap, t.side);
-        let ins_edge = (side_open && pane >= 0.999 && !alone && !editing)
+        let most = (s.width() - 3. * gap - 2. * GUTTER - PAGE_MIN).max(0.);
+        let inspector_max = if phone {
+            (s.width() - 2. * gap).max(1.)
+        } else {
+            inspector_max_for(most, gap, t.side)
+        };
+        let ins_edge = (!phone && side_open && pane >= 0.999 && !alone && !editing)
             .then(|| self.pull_inspector(ctx, inspector_max));
-        let inspector_w = self.inspector_width(inspector_max);
+        let inspector_w = if phone {
+            (s.width() - 2. * gap).max(1.)
+        } else {
+            self.inspector_width(inspector_max)
+        };
         let fold = slide(ctx, "library-fold", self.v.rail);
         let away = slide(ctx, "library-away", self.v.fullscreen && self.v.expanded);
         let expand = player_slide(ctx, self.v.expanded);
         // A hidden library must not leave its resize edge listening behind the big player.
-        let covered = away >= 0.999 || alone || mix_full > 0.001;
+        let covered = phone || away >= 0.999 || alone || mix_full > 0.001;
         let (edge, room) = self.fit_library(
             ctx,
             most,
@@ -353,17 +400,27 @@ impl Desk {
         let bar = rect(gap, s.bottom() - gap - bar_h, s.width() - 2. * gap, bar_h);
         // The big player has controls of its own, and leaves that room to the panels.
         let h = lerp(bar.top(), s.bottom(), expand) - gap - top;
-        let w = lerp(self.library_width(room), RAIL, fold);
+        let w = if phone { 0. } else { lerp(self.library_width(room), RAIL, fold) };
         let shelf = rect(gap - (w + gap) * away, top, w, h);
         let inspector = rect(s.right() - (inspector_w + gap) * pane, top, inspector_w, h);
-        let mix = self.mix_place(s, shelf.right(), (top, top + h), mix_t, mix_full);
+        let mix = self.mix_place(s, if phone { 0. } else { shelf.right() }, (top, top + h), mix_t, mix_full);
         // In a small window it lies over the page, which would have no room left next to it.
         let free = if editing { mix.docked.left().min(inspector.left()) } else { inspector.left() };
-        let right = if free - shelf.right() - 2. * gap < 310. { inspector.left() } else { free };
-        let area = Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(right - gap, s.bottom()) };
-        let page = area.shrink2(vec2(GUTTER, 0.));
+        let right = if phone {
+            s.right()
+        } else if free - shelf.right() - 2. * gap < 310. {
+            inspector.left()
+        } else {
+            free
+        };
+        let area = if phone {
+            Rect { min: vec2(gap, s.top()), max: vec2(s.right() - gap, s.bottom()) }
+        } else {
+            Rect { min: vec2(shelf.right() + gap, s.top()), max: vec2(right - gap, s.bottom()) }
+        };
+        let page = area.shrink2(vec2(if phone { 6. } else { GUTTER }, 0.));
 
-        if away < 0.999 && !alone {
+        if !phone && away < 0.999 && !alone {
             Panel::new("library", shelf).padding(0.).corner(t.radius).presence(1. - mix_full).show(ctx, |ui| {
                 ui.clip = ui.clip.intersect(shelf);
                 let opacity = ui.opacity;
@@ -373,7 +430,9 @@ impl Desk {
             });
             self.library_drop_target(ctx, shelf, t.radius);
         }
-        self.library_edge(ctx, shelf, edge.filter(|_| mix_full < 0.001), room);
+        if !phone {
+            self.library_edge(ctx, shelf, edge.filter(|_| mix_full < 0.001), room);
+        }
         let bare = (1. - expand * 2.).max(0.);
         let chrome = bare * (1. - mix_full);
         self.v.floating = Default::default();
@@ -408,9 +467,34 @@ impl Desk {
         if expand > 0.001 {
             let area = |left: f32, right: f32| Rect { min: vec2(left, top), max: vec2(right, s.bottom() - gap) };
             // The same once the library and the panel have come to rest.
-            let left = if self.v.fullscreen { 0. } else { gap + if self.v.rail { RAIL } else { self.library_width(room) } };
-            let right = s.right() - if side_open { inspector_w + gap } else { 0. };
-            self.stage(ctx, area(page.left(), page.right()), area(left + gap + GUTTER, right - gap - GUTTER), expand)
+            let left = if phone || self.v.fullscreen { 0. } else { gap + if self.v.rail { RAIL } else { self.library_width(room) } };
+            let right = if phone { s.right() } else { s.right() - if side_open { inspector_w + gap } else { 0. } };
+            self.stage(ctx, area(page.left(), page.right()), area(left + gap + if phone { 6. } else { GUTTER }, right - gap - if phone { 6. } else { GUTTER }), expand)
+        }
+        if phone {
+            let lib_t = slide(ctx, "mobile-library", self.v.mobile_library);
+            if lib_t > 0.001 && expand < 0.999 {
+                let drawer_w = (s.width() - 2. * gap).min(310.);
+                let drawer = rect(gap - (drawer_w + gap) * (1. - lib_t), top, drawer_w, h);
+                let backdrop_id = Id::new("mobile-library-backdrop");
+                let layer = ctx.layer(backdrop_id, Order::Popup);
+                ctx.painter(layer, s).fill(s, 0., Color::black(0.42 * lib_t));
+                let hit_out = ctx.interact(backdrop_id, s, s, layer, Sense::Click);
+                if hit_out.clicked() && self.v.menu.is_none() {
+                    self.v.mobile_library = false;
+                }
+                let dense = Material { dark_range: (0.05, 0.16), ..ctx.theme.thick };
+                Panel::new("library-drawer", drawer)
+                    .order(Order::Dialog)
+                    .padding(0.)
+                    .corner(t.radius)
+                    .material(dense)
+                    .presence(lib_t)
+                    .show(ctx, |ui| {
+                        ui.clip = ui.clip.intersect(drawer);
+                        self.shelf(ui);
+                    });
+            }
         }
         if editing && mix_t > 0.001 && expand < 0.999 {
             if mix_full < 0.001 && mix_t >= 0.999 {

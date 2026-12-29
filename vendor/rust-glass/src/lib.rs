@@ -51,6 +51,7 @@ pub mod material;
 pub mod paint;
 pub mod text;
 pub mod theme;
+mod touch;
 pub mod ui;
 pub mod widgets;
 
@@ -68,7 +69,9 @@ pub use app::system_bars;
 mod android;
 #[cfg(target_os = "android")]
 pub use android::{
-    audio_access_granted, media_update, push_media_command, request_audio_access, take_media_commands,
+    audio_access_granted, media_update, move_to_background, push_committed_codepoint,
+    push_media_command, request_audio_access, set_ime_visible, take_committed_text,
+    take_media_commands,
 };
 pub use color::Color;
 pub use context::{Context, Id, Order, Response, Sense, Waker};

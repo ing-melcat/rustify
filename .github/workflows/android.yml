@@ -40,7 +40,7 @@ jobs:
           echo "AR_aarch64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$TC/aarch64-linux-android26-clang" >> "$GITHUB_ENV"
       - name: Build librustify_app.so
-        run: cargo build --locked --release --target aarch64-linux-android -p rustify
+        run: cargo build --release --target aarch64-linux-android -p rustify
       - name: Put the library into the Gradle project
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a

@@ -35,7 +35,7 @@ jobs:
           echo "AR_x86_64_linux_android=$TC/llvm-ar" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$TC/x86_64-linux-android26-clang" >> "$GITHUB_ENV"
       - name: Build librustify_app.so (x86_64)
-        run: cargo build --locked --release --target x86_64-linux-android -p rustify
+        run: cargo build --release --target x86_64-linux-android -p rustify
       - name: Put the library into the Gradle project
         run: |
           mkdir -p android/app/src/main/jniLibs/x86_64
@@ -67,7 +67,7 @@ jobs:
             adb wait-for-device
             adb logcat -c
             adb install -r android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell monkey -p dev.rustify.app -c android.intent.category.LAUNCHER 1
+            adb shell am start -n dev.rustify.app/.MainActivity
             sleep 45
             adb logcat -d > logcat.txt || true
             adb exec-out screencap -p > screen.png || true

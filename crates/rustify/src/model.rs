@@ -1048,6 +1048,8 @@ pub struct View {
     pub library_typing: bool,
     pub library_focus: bool,
     pub library_query: String,
+    /// Phone layout: whether the slide-in library drawer is open.
+    pub mobile_library: bool,
     /// Text filtering the settings rows.
     pub settings_query: String,
     /// The icons of the app in the settings, once they were shown.

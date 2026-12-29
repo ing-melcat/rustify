@@ -53,9 +53,40 @@ pub fn search_hint(ui: &mut Ui, w: f32) -> &'static str {
 impl Desk {
     pub fn toolbar(&mut self, ctx: &mut Context, a: Rect, shown: f32, lang_alpha: f32) {
         let ppp = ctx.pixels_per_point;
+        let thick = ctx.theme.thick;
+        if a.width() < 560. {
+            let h = a.height();
+            let gap = 6.;
+            let lib = sub(a, 0., 0., h, h).snap(ppp);
+            let home = sub(a, lib.width() + gap, 0., h, h).snap(ppp);
+            let me = sub(a, a.width() - h, 0., h, h).snap(ppp);
+            let fx = home.right() + gap;
+            let fw = (me.left() - gap - fx).max(48.);
+            let field = rect(fx, a.top(), fw, h).snap(ppp);
+            self.v.floating[1..4].copy_from_slice(&[lib, home.union(field), me]);
+            Panel::new("mobile-library-btn", lib).presence(shown).corner(button_corner(h)).padding(0.).show(ctx, |ui| {
+                ui.opacity = shown;
+                if icon(ui, "library-drawer-toggle", lib, Icon::Library, tr("Your Library"), self.v.mobile_library) {
+                    self.v.mobile_library = !self.v.mobile_library;
+                }
+            });
+            afloat(ctx, "home", home, shown, |ui| self.home_button(ui, home, thick));
+            Panel::new("search", field).presence(shown).corner(button_corner(field.height())).padding(4.).show(ctx, |ui| {
+                let opacity = ui.opacity;
+                ui.opacity = opacity * lang_alpha;
+                let w = field.width();
+                let hint = search_hint(ui, w);
+                self.search_box(ui, (w - 8.).max(20.), hint);
+                ui.opacity = opacity;
+            });
+            region(ctx, "me", me, |ui| {
+                ui.opacity = shown;
+                self.me(ui, me.shrink(3.))
+            });
+            return;
+        }
         let [back, home, field, friends, me] = parts(a).map(|r| r.snap(ppp));
         self.v.floating[1..4].copy_from_slice(&[back, home.union(field), me]);
-        let thick = ctx.theme.thick;
         afloat(ctx, "history", back, shown, |ui| self.history_pair(ui, back, thick));
         afloat(ctx, "home", home, shown, |ui| self.home_button(ui, home, thick));
         Panel::new("search", field).presence(shown).corner(button_corner(field.height())).padding(4.).show(ctx, |ui| {

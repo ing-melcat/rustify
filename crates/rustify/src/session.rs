@@ -727,6 +727,7 @@ impl Desk {
         }
     }
     pub fn go(&mut self, r: Route) {
+        self.v.mobile_library = false;
         if rustify_core::dj::is_uri(r.uri()) {
             if self.dj.open {
                 self.dj.open = false;

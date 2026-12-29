@@ -847,8 +847,15 @@ impl Desk {
                 self.dj_button(ui, sub(a, right - 38., 17., 34., 34.));
                 mid -= 40.
             }
-            let room = mid - 57. - 8. - 74.;
-            self.track_line_tempo(ui, sub(a, 74., 14., room, 48.), 14.5, tempo.as_ref());
+            let room = (mid - 57. - 8. - 74.).max(44.);
+            let track_rect = sub(a, 74., 14., room, 48.);
+            if cfg!(target_os = "android") {
+                let open = ui.interact(ui.make_id("expand-track-area"), track_rect, Sense::Click);
+                if open.clicked() {
+                    self.expand_player();
+                }
+            }
+            self.track_line_tempo(ui, track_rect, 14.5, tempo.as_ref());
             self.steps(ui, vec2(a.left() + mid, a.top() + 34.));
             self.more_button(ui, sub(a, right, 17., 34., 34.), false);
             if !speaking {

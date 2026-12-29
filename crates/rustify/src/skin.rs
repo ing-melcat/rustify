@@ -85,14 +85,25 @@ fn card_width(w: f32) -> f32 {
 }
 /// How tall [`cards`] are when they get `w`.
 pub fn cards_height(w: f32) -> f32 {
-    (card_width(w) - 24.) * 0.6 + 106.
+    if w < 540. {
+        let n = Skin::ALL.len() as f32;
+        n * 114. + 12. * (n - 1.)
+    } else {
+        (card_width(w) - 24.) * 0.6 + 106.
+    }
 }
-/// All versions next to each other. Returns the one that was pressed.
+/// All versions next to each other (or stacked vertically on narrow phone screens).
+/// Returns the one that was pressed.
 pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
-    let w = card_width(a.width());
+    let stacked = a.width() < 540.;
+    let w = if stacked { a.width() } else { card_width(a.width()) };
     let mut picked = None;
     for (n, (skin, name)) in Skin::ALL.into_iter().enumerate() {
-        let b = sub(a, n as f32 * (w + 16.), 0., w, a.height());
+        let b = if stacked {
+            sub(a, 0., n as f32 * (114. + 12.), w, 114.)
+        } else {
+            sub(a, n as f32 * (w + 16.), 0., w, a.height())
+        };
         let what = match skin {
             Skin::Spotify => tr("Looks like the desktop app. Lightest on the GPU."),
             Skin::Glass => tr("Blurred glass over the artwork."),
@@ -110,11 +121,21 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
         let t = ui.ctx.animate_bool(r.id.with("on"), on == Some(skin), Tuning::SNAP);
         ui.painter().fill(b, 12., Color::white(0.06 + 0.05 * h));
         ui.painter().stroke(b, 12., 2., accent_color().fade(t.max(h * 0.5)));
-        let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
-        preview(ui, pic, skin);
-        text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
-        let l = clamp(ui, what, 13., Weight::Regular, w - 28., 3);
-        ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
+        if stacked {
+            let pic = sub(b, 10., 10., 116., 94.);
+            preview(ui, pic, skin);
+            let tx = 138.;
+            let tw = (w - tx - 14.).max(40.);
+            text(ui, sub(b, tx, 18., tw, 24.), name, 16., Weight::Bold, WHITE);
+            let l = clamp(ui, what, 13., Weight::Regular, tw, 3);
+            ui.painter().text(vec2(b.left() + tx, b.top() + 46.), &l, muted_color());
+        } else {
+            let pic = sub(b, 12., 12., w - 24., (w - 24.) * 0.6);
+            preview(ui, pic, skin);
+            text(ui, sub(b, 14., pic.height() + 20., w - 28., 24.), name, 16., Weight::Bold, WHITE);
+            let l = clamp(ui, what, 13., Weight::Regular, w - 28., 3);
+            ui.painter().text(vec2(b.left() + 14., pic.bottom() + 34.), &l, muted_color());
+        }
         if r.clicked() {
             picked = Some(skin)
         }
@@ -123,10 +144,15 @@ pub fn cards(ui: &mut Ui, a: Rect, on: Option<Skin>) -> Option<Skin> {
 }
 /// The first thing a new listener sees.
 pub fn choose(ctx: &mut Context) -> Option<Skin> {
-    let s = ctx.screen;
-    let w = (s.width() - 64.).min(1040.);
+    let s = chrome::clear_bottom(ctx.screen);
+    let top = chrome::top_inset(0.);
+    let usable = Rect { min: vec2(s.left(), s.top() + top), max: s.max };
+    let pad = if usable.width() < 600. { 32. } else { 64. };
+    let w = (usable.width() - pad).clamp(240., 1040.);
     let h = cards_height(w);
-    let area = Rect::from_center_size(s.center(), vec2(w, h + 104.));
+    let total_h = h + 104.;
+    let y = (usable.center().y - total_h * 0.5).max(usable.top() + 8.);
+    let area = rect(usable.center().x - w * 0.5, y, w, total_h);
     region(ctx, "choose-skin", area, |ui| {
         let (title, note) = (tr("How should Rustify look?"), tr("You can switch at any time on the Themes page."));
         let (a, b) = (sub(area, 0., 0., w, 44.), sub(area, 0., 48., w, 24.));

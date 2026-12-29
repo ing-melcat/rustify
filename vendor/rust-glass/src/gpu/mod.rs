@@ -41,6 +41,9 @@ const HALF_MIN: f32 = 64.0;
 /// Shape kind of the inside of glass drawn at half resolution.
 const HALF_SHAPE: u32 = 6;
 
+/// Longest wait for the GPU to finish the frame before on Android, far above what one takes.
+const FRAME_WAIT: Duration = Duration::from_millis(100);
+
 /// Device and queue, shared by all windows.
 pub struct Gpu {
     // Kept for as long as the device and its surfaces live.
@@ -67,6 +70,10 @@ impl Gpu {
         desc.backend_options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
         if cfg!(not(debug_assertions)) {
             desc.flags = wgpu::InstanceFlags::empty();
+        }
+        // Some Android GPU drivers and emulators do not claim full Vulkan conformance.
+        if cfg!(target_os = "android") {
+            desc.flags |= wgpu::InstanceFlags::ALLOW_UNDERLYING_NONCOMPLIANT_ADAPTER;
         }
         wgpu::Instance::new(desc.with_env())
     }
@@ -107,12 +114,22 @@ impl Gpu {
         }))
         .map_err(|e| format!("no graphics adapter: {e}"))?;
         let features = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
+        // Many phone GPUs fall short of the desktop defaults somewhere. Asking
+        // for what the adapter reports cannot fail.
+        let (required_limits, memory_hints) = if cfg!(target_os = "android") {
+            (adapter.limits(), wgpu::MemoryHints::MemoryUsage)
+        } else {
+            (
+                wgpu::Limits::default().using_resolution(adapter.limits()),
+                // The preset for low usage grows its blocks to 64 MB, of which a third stayed empty.
+                wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
+            )
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("rust-glass"),
             required_features: features,
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-            // The preset for low usage grows its blocks to 64 MB, of which a third stayed empty.
-            memory_hints: wgpu::MemoryHints::Manual { suballocated_device_memory_block_size: (4 << 20)..(16 << 20) },
+            required_limits,
+            memory_hints,
             ..Default::default()
         }))
         .map_err(|e| format!("no graphics device: {e}"))?;
@@ -1078,6 +1095,8 @@ pub struct Renderer {
     /// Goes up with every picture of a video, which keeps its number.
     video_turn: u64,
     full_redraw: bool,
+    /// What was last handed to the GPU on Android. See [`Self::submit`].
+    submitted: Option<wgpu::SubmissionIndex>,
     /// Draws the inside of large blurred glass at half resolution.
     half: bool,
     /// What [`Self::changed`] found for the next frame.
@@ -1416,6 +1435,7 @@ impl Renderer {
             bed: Bed::default(),
             video_turn: 0,
             full_redraw: std::env::var_os("RUST_GLASS_FULL_REDRAW").is_some_and(|v| v != "0"),
+            submitted: None,
             half: !std::env::var_os("RUST_GLASS_NO_HALF").is_some_and(|v| v != "0"),
             glass_scratch: Vec::new(),
             half_shapes: Vec::new(),
@@ -1631,11 +1651,25 @@ impl Renderer {
             atlas.as_image_copy(),
             wgpu::Extent3d { width: old, height: old, depth_or_array_layers: 1 },
         );
-        self.queue.submit([enc.finish()]);
+        self.submit(enc.finish());
         self.atlas_group = Self::atlas_group(&self.device, &self.atlas_layout, &atlas, &self.sprites);
         self.atlas = atlas;
         self.atlas_size = size;
         log::debug!("glyph atlas grown to {size} x {size}");
+    }
+
+    /// Hands `commands` to the GPU. On Android the work handed over before must
+    /// finish first to prevent Mali/mobile queue stalls across frames.
+    fn submit(&mut self, commands: wgpu::CommandBuffer) {
+        if cfg!(target_os = "android")
+            && let Some(last) = self.submitted.take()
+        {
+            let done = wgpu::PollType::Wait { submission_index: Some(last), timeout: Some(FRAME_WAIT) };
+            if let Err(e) = self.device.poll(done) {
+                log::warn!("the GPU did not finish the frame before: {e}");
+            }
+        }
+        self.submitted = Some(self.queue.submit([commands]));
     }
 
     /// Gives back the textures as large as the window until the next frame, and everything that was
@@ -2078,6 +2112,11 @@ impl Renderer {
     /// The frame that [`Self::changed`] looked at was not drawn, so the next one is drawn in full.
     pub fn forget(&mut self) {
         self.found = None;
+        self.damage.valid = false;
+    }
+
+    /// Marks the scene texture stale so the next frame redraws in full (used after Android resume).
+    pub fn invalidate_damage(&mut self) {
         self.damage.valid = false;
     }
 
@@ -2642,7 +2681,8 @@ impl Renderer {
         if let Some(i) = slot {
             enc.copy_buffer_to_buffer(&self.stats, 0, &self.readbacks[i].buffer, 0, n_probes as u64 * 8);
         }
-        q.submit([enc.finish()]);
+        let _ = q;
+        self.submit(enc.finish());
 
         let arm = |buffer: &wgpu::Buffer, state: &Arc<AtomicU8>| {
             state.store(1, Ordering::Release);
