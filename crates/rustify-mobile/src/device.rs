@@ -66,6 +66,11 @@ impl Device {
         }
     }
 
+    /// Whether the app currently has permission to read local audio files.
+    pub fn is_granted(&self) -> bool {
+        self.granted
+    }
+
     /// Notices a change of the right to read, and rescans when the app comes to the front.
     pub fn watch(&mut self, time: f64, front: bool) {
         let returned = front && !std::mem::replace(&mut self.front, front);

@@ -416,7 +416,7 @@ impl Rustify {
     }
 
     fn storage_card(&mut self, ui: &mut Ui) {
-        let needs_local_access = self.device.as_ref().is_some_and(|d| !d.granted);
+        let needs_local_access = self.device.as_ref().is_some_and(|d| !d.is_granted());
         let card_h = 16.0 + 30.0 + 8.0 + 24.0 + TOUCH + 16.0 + if needs_local_access { 56.0 } else { 0.0 };
         let card = padded_row(ui, card_h);
         plate(ui, card, 16.0, 0.0);
